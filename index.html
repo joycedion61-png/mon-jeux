@@ -1,0 +1,749 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+    <title>Le Jeu de Angelo</title>
+    <style>
+        * {
+            box-sizing: border-box;
+            -webkit-touch-callout: none;
+        }
+        body {
+            margin: 0;
+            background-color: #111;
+            display: flex;
+            flex-direction: column; /* Organise l'écran à la verticale : Jeu en haut, boutons en bas */
+            justify-content: space-between;
+            align-items: center;
+            height: 100vh;
+            width: 100vw;
+            color: white;
+            font-family: Arial, sans-serif;
+            overflow: hidden;
+            user-select: none;
+            -webkit-user-select: none;
+            touch-action: none;
+            padding-bottom: env(safe-area-inset-bottom); /* Évite la barre de navigation des iPhones récents */
+        }
+        #conteneur-jeu {
+            position: relative;
+            width: 95vw;
+            max-width: 800px;
+            height: 59vw;
+            max-height: 70vh; /* On réduit un peu la hauteur max du canvas pour laisser la place aux boutons */
+            background-color: #87CEEB;
+            border: 4px solid #fff;
+            box-shadow: 0px 0px 20px rgba(0,0,0,0.8);
+            margin-top: auto; /* Centre verticalement le bloc jeu dans l'espace restant */
+            margin-bottom: auto;
+        }
+        canvas {
+            background-color: #87CEEB;
+            width: 100% !important;
+            height: 100% !important;
+            display: block;
+        }
+        /* Nouvelle barre de contrôles fixée tout en bas */
+        .controles-mobiles {
+            width: 100%;
+            max-width: 800px;
+            height: 90px; /* Hauteur confortable pour caler les pouces */
+            position: relative;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            padding: 0 20px;
+            background: rgba(0, 0, 0, 0.4); /* Un léger fond pour bien délimiter la zone des boutons */
+            border-top: 1px solid rgba(255, 255, 255, 0.1);
+            margin-bottom: 10px;
+        }
+        .zone-direction {
+            display: flex;
+            gap: 20px; /* Espace entre la flèche gauche et droite */
+        }
+        .btn-tactile {
+            width: 70px;
+            height: 70px;
+            background: rgba(255, 255, 255, 0.3);
+            border: 3px solid #fff;
+            border-radius: 50%;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            font-size: 32px;
+            color: #fff;
+            font-weight: bold;
+            touch-action: manipulation;
+            transition: background 0.1s;
+        }
+        .btn-tactile:active {
+            background: rgba(255, 255, 255, 0.8);
+            color: #000;
+        }
+        #btn-saut {
+            width: 85px;
+            height: 75px;
+            border-radius: 20px; /* Forme un peu plus rectangulaire type manette pour le saut */
+            font-size: 18px;
+        }
+    </style>
+</head>
+<body>
+
+    <!-- Zone du Jeu -->
+    <div id="conteneur-jeu">
+        <canvas id="canvasJeu" width="800" height="500"></canvas>
+    </div>
+
+    <!-- Zone des Commandes, sortie du conteneur pour aller tout en bas -->
+    <div class="controles-mobiles">
+        <div class="zone-direction">
+            <div id="btn-gauche" class="btn-tactile">◀</div>
+            <div id="btn-droite" class="btn-tactile">▶</div>
+        </div>
+        <div id="btn-saut" class="btn-tactile">SAUT</div>
+    </div>
+
+<script>
+const canvas = document.getElementById("canvasJeu");
+const ctx = canvas.getContext("2d");
+
+const mapLargeur = 5000;
+const mapHauteur = 600;
+
+let positionTitreX = 0;
+let timerMessageAccueil = 300;
+
+const avionDepart = { x: 30, y: 320, largeur: 180, hauteur: 50 };
+
+const joueur = {
+    x: avionDepart.x + 60, y: avionDepart.y - 60,
+    largeur: 20, hauteur: 50, vitesse: 5,
+    velX: 0, velY: 0, saute: false, gravite: 0.5, forceSaut: 12,
+    angleAnimation: 0, direction: 1,
+    peutVoler: false, estInvincible: false, timerBonus: 0,
+    aLeFusil: false, aLesAilesDeFin: false
+};
+
+const camera = { x: 0, y: 0 };
+const touches = {};
+let bananes = [];
+let ennemis = [];
+let boulesDeFeu = [];
+let ballesJoueur = [];
+let particulesSang = [];
+
+let estMortTortue = false;
+let timerEcranMort = 0;
+let jeuGagne = false;
+
+const pommeFusil = { x: 4430, y: 250, largeur: 20, hauteur: 20, active: true };
+
+const bossTortue = {
+    x: 4680, y: 340, largeur: 180, hauteur: 140,
+    teteY: 370,
+    vieMax: 50, vie: 50, cadenceTir: 30, timerTir: 0, estMort: false
+};
+
+const maisonFin = { 
+    x: 4700, y: 150, largeur: 220, hauteur: 180, active: false,
+    porte: { x: 4790, y: 270, largeur: 40, hauteur: 60 }
+};
+
+const listeEnnemisInitiale = [
+    { x: 400, y: 415, largeur: 25, hauteur: 25, vitesse: 1.5, xMin: 350, xMax: 480 },
+    { x: 750, y: 265, largeur: 25, hauteur: 25, vitesse: 2,   xMin: 700, xMax: 830 },
+    { x: 1200, y: 395, largeur: 25, hauteur: 25, vitesse: 1.5, xMin: 1100, xMax: 1300 },
+    { x: 1750, y: 315, largeur: 25, hauteur: 25, vitesse: 2.5, xMin: 1650, xMax: 1880 },
+    { x: 2300, y: 395, largeur: 25, hauteur: 25, vitesse: 2,   xMin: 2150, xMax: 2400 },
+    { x: 2850, y: 265, largeur: 25, hauteur: 1.5, xMin: 2750, xMax: 2950 },
+    { x: 3400, y: 345, largeur: 25, hauteur: 35, vitesse: 3,   xMin: 3300, xMax: 3550 }
+];
+
+const plateformes = [
+    { x: 350, y: 440, largeur: 150, hauteur: 20 },
+    { x: 550, y: 360, largeur: 120, hauteur: 20 },
+    { x: 700, y: 290, largeur: 150, hauteur: 20 },
+    { x: 920, y: 400, largeur: 130, hauteur: 20 },
+    { x: 1100, y: 420, largeur: 220, hauteur: 20 },
+    { x: 1400, y: 330, largeur: 160, hauteur: 20 },
+    { x: 1650, y: 340, largeur: 250, hauteur: 20 },
+    { x: 1980, y: 430, largeur: 130, hauteur: 20 },
+    { x: 2150, y: 420, largeur: 270, hauteur: 20 },
+    { x: 2500, y: 310, largeur: 150, hauteur: 20 },
+    { x: 2750, y: 290, largeur: 220, hauteur: 20 },
+    { x: 3050, y: 390, largeur: 140, hauteur: 20 },
+    { x: 3300, y: 370, largeur: 270, hauteur: 20 },
+    { x: 3650, y: 280, largeur: 150, hauteur: 20 },
+    { x: 3900, y: 410, largeur: 200, hauteur: 20 },
+    { x: 4200, y: 380, largeur: 110, hauteur: 20 },
+    { x: 4380, y: 280, largeur: 110, hauteur: 20 }, 
+    { x: 4540, y: 190, largeur: 110, hauteur: 20 }
+];
+
+let timerTirAuto = 0;
+
+function chargerEnnemis() {
+    ennemis = listeEnnemisInitiale.map(enm => ({ ...enm }));
+    boulesDeFeu = [];
+    ballesJoueur = [];
+    particulesSang = [];
+    bossTortue.vie = bossTortue.vieMax;
+    bossTortue.estMort = false;
+    bossTortue.teteY = 370;
+    pommeFusil.active = true;
+    maisonFin.active = false;
+    joueur.aLeFusil = false;
+    joueur.aLesAilesDeFin = false;
+    jeuGagne = false;
+}
+
+window.addEventListener("keydown", (e) => touches[e.code] = true);
+window.addEventListener("keyup", (e) => touches[e.code] = false);
+
+window.addEventListener("mousedown", verifierReprise);
+window.addEventListener("touchstart", verifierReprise);
+
+function verifierReprise() {
+    if (estMortTortue && timerEcranMort > 40) {
+        reprendreALArène();
+    }
+}
+
+function lierBoutonMobile(idBouton, codeTouche) {
+    const btn = document.getElementById(idBouton);
+    btn.addEventListener("touchstart", (e) => { e.preventDefault(); touches[codeTouche] = true; });
+    btn.addEventListener("touchend", (e) => { e.preventDefault(); touches[codeTouche] = false; });
+}
+lierBoutonMobile("btn-gauche", "ArrowLeft");
+lierBoutonMobile("btn-droite", "ArrowRight");
+lierBoutonMobile("btn-saut", "Space");
+
+function resetJeuComplet() {
+    joueur.x = avionDepart.x + 60;
+    joueur.y = avionDepart.y - 60;
+    joueur.velX = 0;
+    joueur.velY = 0;
+    joueur.peutVoler = false;
+    joueur.estInvincible = false;
+    joueur.timerBonus = 0;
+    timerMessageAccueil = 300;
+    bananes = [];
+    estMortTortue = false;
+    chargerEnnemis();
+}
+
+function reprendreALArène() {
+    joueur.x = 4120; 
+    joueur.y = 350;
+    joueur.velX = 0;
+    joueur.velY = 0;
+    joueur.saute = true;
+    joueur.peutVoler = false;
+    joueur.estInvincible = false;
+    joueur.timerBonus = 0;
+    bossTortue.vie = bossTortue.vieMax;
+    bossTortue.timerTir = 0;
+    boulesDeFeu = [];
+    particulesSang = [];
+    estMortTortue = false;
+    timerEcranMort = 0;
+}
+
+function creerSang(x, y) {
+    for (let i = 0; i < 35; i++) {
+        particulesSang.push({
+            x: x + 10, y: y + 10,
+            vx: (Math.random() - 0.5) * 6,
+            vy: (Math.random() - 0.8) * 7,
+            taille: Math.random() * 4 + 2,
+            vie: Math.random() * 30 + 20
+        });
+    }
+}
+
+function mettreAJour() {
+    if (jeuGagne) return;
+
+    if (estMortTortue) {
+        timerEcranMort++;
+        for (let p of particulesSang) { p.x += p.vx; p.y += p.vy; p.vy += 0.25; p.vie--; }
+        if (timerEcranMort > 200) reprendreALArène();
+        return; 
+    }
+
+    if (timerMessageAccueil > 0) timerMessageAccueil--;
+    positionTitreX -= 1.5;
+    if (positionTitreX < -400) positionTitreX = canvas.width;
+
+    if (joueur.timerBonus > 0) {
+        joueur.timerBonus--;
+        if (joueur.timerBonus <= 0) {
+            joueur.peutVoler = false;
+            joueur.estInvincible = false;
+        }
+    }
+
+    if (touches["ArrowLeft"]) {
+        joueur.velX = -joueur.vitesse;
+        joueur.direction = -1;
+        joueur.angleAnimation += 0.15;
+    } else if (touches["ArrowRight"]) {
+        joueur.velX = joueur.vitesse;
+        joueur.direction = 1;
+        joueur.angleAnimation += 0.15;
+    } else {
+        joueur.velX = 0;
+        joueur.angleAnimation %= Math.PI * 2;
+        if (joueur.angleAnimation > 0) joueur.angleAnimation -= 0.1;
+    }
+
+    if (joueur.peutVoler || joueur.aLesAilesDeFin) {
+        if (touches["Space"]) {
+            joueur.velY = -5;
+        } else {
+            joueur.velY = 0.5;
+        }
+    } else {
+        if (touches["Space"] && !joueur.saute) {
+            joueur.velY = -joueur.forceSaut;
+            joueur.saute = true;
+        }
+        joueur.velY += joueur.gravite;
+    }
+
+    joueur.x += joueur.velX;
+    joueur.y += joueur.velY;
+
+    if (joueur.x < 0) joueur.x = 0;
+    if (joueur.x + joueur.largeur > mapLargeur) joueur.x = mapLargeur - joueur.largeur;
+
+    if (joueur.x >= 4100) {
+        if (joueur.y + joueur.hauteur >= 480) {
+            joueur.y = 480 - joueur.hauteur;
+            joueur.velY = 0; joueur.saute = false;
+        }
+    } else {
+        if (joueur.y > mapHauteur) resetJeuComplet();
+    }
+
+    camera.x = joueur.x - canvas.width / 2;
+    if (camera.x < 0) camera.x = 0;
+    if (camera.x > mapLargeur - canvas.width) camera.x = mapLargeur - canvas.width;
+
+    if (joueur.aLesAilesDeFin) {
+        camera.y = joueur.y - canvas.height / 2;
+        if (camera.y > 0) camera.y = 0;
+        if (camera.y < -300) camera.y = -300;
+    } else {
+        camera.y = 0;
+    }
+
+    if (!joueur.peutVoler && !joueur.aLesAilesDeFin) {
+        if (joueur.y + joueur.hauteur < 480 || joueur.x < 4100) joueur.saute = true;
+    }
+
+    if (joueur.x < avionDepart.x + avionDepart.largeur && joueur.x + joueur.largeur > avionDepart.x &&
+        joueur.y < avionDepart.y + avionDepart.hauteur && joueur.y + joueur.hauteur > avionDepart.y) {
+        if (joueur.velY > 0 && (joueur.y + joueur.hauteur - joueur.velY) <= avionDepart.y) {
+            joueur.y = avionDepart.y - joueur.hauteur; joueur.velY = 0; joueur.saute = false;
+        }
+    }
+    for (let plat of plateformes) {
+        if (joueur.x < plat.x + plat.largeur && joueur.x + joueur.largeur > plat.x &&
+            joueur.y < plat.y + plat.hauteur && joueur.y + joueur.hauteur > plat.y) {
+            if (joueur.velY > 0 && (joueur.y + joueur.hauteur - joueur.velY) <= plat.y) {
+                joueur.y = plat.y - joueur.hauteur; joueur.velY = 0; joueur.saute = false;
+            }
+        }
+    }
+
+    if (maisonFin.active) {
+        let toitYMin = maisonFin.y;
+        if (joueur.x < maisonFin.x + maisonFin.largeur && joueur.x + joueur.largeur > maisonFin.x) {
+            if (joueur.y + joueur.hauteur >= toitYMin && joueur.y + joueur.hauteur - joueur.velY <= toitYMin + 15) {
+                joueur.y = toitYMin - joueur.hauteur;
+                joueur.velY = 0; joueur.saute = false;
+            }
+        }
+        let p = maisonFin.porte;
+        if (joueur.x < p.x + p.largeur && joueur.x + joueur.largeur > p.x &&
+            joueur.y < p.y + p.hauteur && joueur.y + joueur.hauteur > p.y) {
+            jeuGagne = true;
+        }
+    }
+
+    if (pommeFusil.active && joueur.x < pommeFusil.x + pommeFusil.largeur && joueur.x + joueur.largeur > pommeFusil.x &&
+        joueur.y < pommeFusil.y + pommeFusil.hauteur && joueur.y + joueur.hauteur > pommeFusil.y) {
+        pommeFusil.active = false; joueur.aLeFusil = true;
+    }
+
+    if (joueur.aLeFusil && !bossTortue.estMort) {
+        timerTirAuto++;
+        if (timerTirAuto % 8 === 0) {
+            ballesJoueur.push({ x: joueur.x + 20, y: joueur.y + 20, vitesse: 14 });
+        }
+    }
+
+    for (let i = ballesJoueur.length - 1; i >= 0; i--) {
+        let b = ballesJoueur[i]; b.x += b.vitesse;
+        if (b.x > mapLargeur) { ballesJoueur.splice(i, 1); continue; }
+        if (!bossTortue.estMort && b.x > bossTortue.x && b.x < bossTortue.x + 50 &&
+            b.y > bossTortue.teteY && b.y < bossTortue.teteY + 45) {
+            ballesJoueur.splice(i, 1); bossTortue.vie--;
+            if (bossTortue.vie <= 0) {
+                bossTortue.estMort = true; joueur.aLesAilesDeFin = true; maisonFin.active = true;
+            }
+        }
+    }
+
+    if (!bossTortue.estMort && joueur.x > 4000) {
+        let cibleTeteY = joueur.y - 10;
+        if (cibleTeteY < 310) cibleTeteY = 310;
+        if (cibleTeteY > 410) cibleTeteY = 410;
+        bossTortue.teteY += (cibleTeteY - bossTortue.teteY) * 0.05;
+
+        bossTortue.timerTir++;
+        if (bossTortue.timerTir >= bossTortue.cadenceTir) {
+            bossTortue.timerTir = 0;
+            let origineX = bossTortue.x; let origineY = bossTortue.teteY + 20;
+            let diffX = joueur.x - origineX; let diffY = joueur.y - origineY;
+            let distance = Math.sqrt(diffX * diffX + diffY * diffY);
+            let vX = (diffX / (distance||1)) * 3.8; let vY = (diffY / (distance||1)) * 3.8;
+            boulesDeFeu.push({ x: origineX, y: origineY, velX: vX, velY: vY });
+        }
+    }
+
+    for (let i = boulesDeFeu.length - 1; i >= 0; i--) {
+        let bf = boulesDeFeu[i]; bf.x += bf.velX; bf.y += bf.velY;
+        if (bf.y > mapHauteur || bf.y < -100 || bf.x < 3900 || bf.x > mapLargeur) {
+            boulesDeFeu.splice(i, 1); continue;
+        }
+        if (!joueur.estInvincible && joueur.x < bf.x + 12 && joueur.x + joueur.largeur > bf.x &&
+            joueur.y < bf.y + 12 && joueur.y + joueur.hauteur > bf.y) {
+            estMortTortue = true; timerEcranMort = 0;
+            creerSang(joueur.x, joueur.y); return;
+        }
+    }
+
+    for (let i = bananes.length - 1; i >= 0; i--) {
+        let b = bananes[i];
+        if (joueur.x < b.x + 20 && joueur.x + joueur.largeur > b.x && joueur.y < b.y + 20 && joueur.y + joueur.hauteur > b.y) {
+            if (Math.random() < 0.5) { joueur.peutVoler = true; joueur.estInvincible = false; } 
+            else { joueur.estInvincible = true; joueur.peutVoler = false; }
+            joueur.timerBonus = 300; bananes.splice(i, 1);
+        }
+    }
+
+    for (let i = ennemis.length - 1; i >= 0; i--) {
+        let enm = ennemis[i]; enm.x += enm.vitesse;
+        if (enm.x <= enm.xMin || enm.x + enm.largeur >= enm.xMax) enm.vitesse = -enm.vitesse;
+        if (joueur.x < enm.x + enm.largeur && joueur.x + joueur.largeur > enm.x &&
+            joueur.y < enm.y + enm.hauteur && joueur.y + joueur.hauteur > enm.y) {
+            if (joueur.velY > 0 && (joueur.y + joueur.hauteur - joueur.velY) <= enm.y + 12) {
+                joueur.velY = -joueur.forceSaut * 0.8;
+                if (Math.random() < 0.4) bananes.push({ x: enm.x, y: enm.y - 10 });
+                ennemis.splice(i, 1);
+            } else {
+                if (joueur.estInvincible) ennemis.splice(i, 1);
+                else resetJeuComplet();
+            }
+        }
+    }
+}
+
+function dessinerStickman(x, y, dir, angle, invincible, vole, aAiles) {
+    ctx.beginPath();
+    ctx.lineWidth = 3;
+    if (invincible) ctx.strokeStyle = "#F1C40F";
+    else if (vole || aAiles) ctx.strokeStyle = "#9B59B6";
+    else ctx.strokeStyle = "#000000";
+
+    let centreX = x + 10; 
+    let teteY = y + 10; 
+    let corpsYFin = y + 32;
+
+    if (aAiles) {
+        ctx.fillStyle = "rgba(192, 57, 43, 0.8)";
+        ctx.beginPath(); 
+        ctx.moveTo(centreX, teteY + 10); 
+        ctx.lineTo(centreX - 25, teteY - 15 + Math.sin(angle * 2) * 8); 
+        ctx.lineTo(centreX - 10, teteY + 20); 
+        ctx.closePath(); 
+        ctx.fill();
+        
+        ctx.beginPath(); 
+        ctx.moveTo(centreX, teteY + 10); 
+        ctx.lineTo(centreX + 25, teteY - 15 + Math.sin(angle * 2) * 8); 
+        ctx.lineTo(centreX + 10, teteY + 20); 
+        ctx.closePath(); 
+        ctx.fill();
+    }
+
+    ctx.beginPath(); 
+    ctx.arc(centreX, teteY, 7, 0, Math.PI * 2); 
+    ctx.stroke();
+    
+    ctx.beginPath(); 
+    ctx.moveTo(centreX, teteY + 7); 
+    ctx.lineTo(centreX, corpsYFin); 
+    ctx.stroke();
+    
+    let d = dir === 0 ? 1 : dir;
+    let osci1 = Math.sin(angle) * 12; 
+    let osci2 = -Math.sin(angle) * 12;
+    
+    ctx.beginPath(); 
+    ctx.moveTo(centreX, corpsYFin); 
+    ctx.lineTo(centreX + (d * osci1), y + 50); 
+    ctx.stroke();
+
+    ctx.beginPath();
+    ctx.moveTo(centreX, corpsYFin); 
+    ctx.lineTo(centreX + (d * osci2), y + 50); 
+    ctx.stroke();
+    
+    let brasY = teteY + 10; 
+    ctx.beginPath();
+    ctx.moveTo(centreX, brasY);
+    if (vole || aAiles) {
+        ctx.lineTo(centreX - 15, brasY - 5 + Math.sin(angle * 2) * 5); 
+        ctx.moveTo(centreX, brasY); 
+        ctx.lineTo(centreX + 15, brasY - 5 + Math.sin(angle * 2) * 5);
+    } else {
+        ctx.lineTo(centreX + (d * osci2), brasY + 12); 
+        ctx.moveTo(centreX, brasY); 
+        ctx.lineTo(centreX + (d * osci1), brasY + 12);
+    }
+    ctx.stroke();
+
+    if (joueur.aLeFusil) {
+        ctx.beginPath();
+        ctx.strokeStyle = "#333"; 
+        ctx.lineWidth = 4;
+        ctx.moveTo(centreX, brasY + 5); 
+        ctx.lineTo(centreX + (d * 22), brasY + 5); 
+        ctx.stroke();
+    }
+}
+
+function dessinerAvion(x, y, larg, haut) {
+    ctx.beginPath();
+    ctx.fillStyle = "#2C3E50"; 
+    ctx.fillRect(x + 5, y - 10, 20, 20);
+    ctx.fillStyle = "#7F8C8D"; 
+    ctx.fillRect(x + 10, y + 10, larg - 20, haut - 15);
+    
+    ctx.beginPath();
+    ctx.fillStyle = "#34495E"; 
+    ctx.moveTo(x + larg - 10, y + 10); 
+    ctx.lineTo(x + larg + 15, y + 25); 
+    ctx.lineTo(x + larg - 10, y + 45); 
+    ctx.closePath(); 
+    ctx.fill();
+    
+    ctx.fillStyle = "#00D2FF"; 
+    ctx.fillRect(x + larg - 50, y + 10, 25, 12); 
+    ctx.fillStyle = "#2C3E50"; 
+    ctx.fillRect(x + 60, y + 35, 45, 25);
+    
+    ctx.beginPath();
+    ctx.strokeStyle = "#111"; 
+    ctx.lineWidth = 4; 
+    let rot = (Date.now() / 40) % (Math.PI * 2);
+    ctx.moveTo(x + larg + 15, y + 25); 
+    ctx.lineTo(x + larg + 15 + Math.sin(rot) * 25, y + 25 + Math.cos(rot) * 25); 
+    ctx.moveTo(x + larg + 15, y + 25); 
+    ctx.lineTo(x + larg + 15 - Math.sin(rot) * 25, y + 25 - Math.cos(rot) * 25); 
+    ctx.stroke(); 
+}
+
+function dessinerBanane(x, y) {
+    ctx.beginPath(); 
+    ctx.fillStyle = "#FFEB3B"; 
+    ctx.arc(x + 10, y + 10, 8, 0.2, Math.PI - 0.2, false); 
+    ctx.quadraticCurveTo(x + 10, y + 14, x + 16, y + 6); 
+    ctx.fill(); 
+}
+
+function dessinerPommeVerte(x, y) {
+    ctx.beginPath(); 
+    ctx.fillStyle = "#2ECC71"; 
+    ctx.arc(x + 10, y + 12, 10, 0, Math.PI * 2); 
+    ctx.fill();
+    ctx.fillStyle = "#D35400"; 
+    ctx.fillRect(x + 9, y + 2, 2, 4);
+    if (Math.floor(Date.now() / 250) % 2 === 0) {
+        ctx.fillStyle = "#FFF"; 
+        ctx.font = "bold 11px Arial"; 
+        ctx.textAlign = "center"; 
+        ctx.fillText("mange moi man", x + 10, y - 8);
+    }
+}
+
+function dessinerMaison(x, y, larg, haut) {
+    ctx.beginPath();
+    ctx.fillStyle = "#D35400"; 
+    ctx.fillRect(x, y + 60, larg, haut - 60);
+    ctx.beginPath();
+    ctx.fillStyle = "#C0392B"; 
+    ctx.moveTo(x - 20, y + 60); 
+    ctx.lineTo(x + larg / 2, y); 
+    ctx.lineTo(x + larg + 20, y + 60); 
+    ctx.closePath(); 
+    ctx.fill();
+    ctx.fillStyle = "#F1C40F"; 
+    let p = maisonFin.porte; 
+    ctx.fillRect(p.x, p.y, p.largeur, p.hauteur);
+    ctx.strokeStyle = "#444"; 
+    ctx.lineWidth = 2; 
+    ctx.strokeRect(p.x, p.y, p.largeur, p.hauteur);
+    ctx.beginPath(); 
+    ctx.fillStyle = "#000";
+    ctx.arc(p.x + 8, p.y + p.hauteur/2, 3, 0, Math.PI*2); 
+    ctx.fill(); 
+}
+
+function dessiner() {
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    
+    ctx.beginPath(); 
+    ctx.fillStyle = "rgba(0, 0, 0, 0.15)"; 
+    ctx.font = "bold 45px Arial";
+    ctx.fillText("LE JEU DE ANGELO", positionTitreX, 60); 
+    ctx.fillText("LE JEU DE ANGELO", positionTitreX + 550, 60); 
+
+    ctx.save(); 
+    ctx.translate(-camera.x, -camera.y);
+    
+    dessinerAvion(avionDepart.x, avionDepart.y, avionDepart.largeur, avionDepart.hauteur);
+
+    ctx.fillStyle = "#27AE60";
+    for (let plat of plateformes) {
+        ctx.fillRect(plat.x, plat.y, plat.largeur, plat.hauteur);
+    }
+    
+    if (pommeFusil.active) dessinerPommeVerte(pommeFusil.x, pommeFusil.y);
+
+    ctx.fillStyle = "#8B5A2B"; 
+    ctx.fillRect(4100, 480, 900, 120);
+    ctx.fillStyle = "#2ECC71"; 
+    ctx.fillRect(4100, 480, 900, 15);
+
+    for (let b of bananes) dessinerBanane(b.x, b.y);
+    
+    for (let enm of ennemis) {
+        ctx.fillStyle = "#E74C3C";
+        ctx.fillRect(enm.x, enm.y, enm.largeur, enm.hauteur);
+        ctx.fillStyle = "#FFF"; 
+        ctx.fillRect(enm.x + 4, enm.y + 5, 4, 4); 
+        ctx.fillRect(enm.x + 15, enm.y + 5, 4, 4);
+    }
+
+    ctx.fillStyle = "#F39C12"; 
+    for (let b of ballesJoueur) ctx.fillRect(b.x, b.y, 8, 4);
+    
+    for (let bf of boulesDeFeu) { 
+        ctx.beginPath(); 
+        ctx.fillStyle = "#FF3333";
+        ctx.arc(bf.x, bf.y, 10, 0, Math.PI * 2); 
+        ctx.fill(); 
+    }
+
+    if (!bossTortue.estMort) {
+        ctx.beginPath(); 
+        ctx.fillStyle = "#1E824C"; 
+        ctx.arc(bossTortue.x + 100, bossTortue.y + 80, 75, Math.PI, 0, false); 
+        ctx.fill(); 
+        ctx.fillRect(bossTortue.x + 25, bossTortue.y + 80, 150, 40);
+        
+        ctx.fillStyle = "#2ECC71"; 
+        ctx.fillRect(bossTortue.x, bossTortue.teteY, 45, 45);
+        ctx.fillStyle = "#000"; 
+        ctx.fillRect(bossTortue.x + 10, bossTortue.teteY + 12, 6, 6);
+        ctx.fillStyle = "#145A32"; 
+        ctx.fillRect(bossTortue.x + 40, bossTortue.y + 115, 30, 25); 
+        ctx.fillRect(bossTortue.x + 120, bossTortue.y + 115, 30, 25);
+        
+        ctx.fillStyle = "#333"; 
+        ctx.fillRect(bossTortue.x, bossTortue.y - 20, 180, 10);
+        ctx.fillStyle = "#FF3333"; 
+        ctx.fillRect(bossTortue.x, bossTortue.y - 20, (bossTortue.vie / bossTortue.vieMax) * 180, 10);
+    }
+
+    if (maisonFin.active) dessinerMaison(maisonFin.x, maisonFin.y, maisonFin.largeur, maisonFin.hauteur);
+
+    if (estMortTortue) {
+        for (let p of particulesSang) {
+            if (p.vie > 0) {
+                ctx.fillStyle = "#C0392B";
+                ctx.fillRect(p.x, p.y, p.taille, p.taille);
+            }
+        }
+    } else {
+        dessinerStickman(joueur.x, joueur.y, joueur.direction, joueur.angleAnimation, joueur.estInvincible, joueur.peutVoler, joueur.aLesAilesDeFin);
+    }
+
+    if (timerMessageAccueil > 0 && !estMortTortue) {
+        ctx.beginPath(); 
+        ctx.fillStyle = "#E67E22"; 
+        ctx.font = "bold 20px Arial"; 
+        ctx.textAlign = "center";
+        ctx.fillText("bon jeux a toi babiere la", joueur.x + (joueur.largeur / 2), joueur.y + 75); 
+    }
+    ctx.restore();
+
+    if (joueur.timerBonus > 0 && !estMortTortue && !jeuGagne) {
+        ctx.fillStyle = "#000"; 
+        ctx.font = "bold 16px Arial";
+        let typeBonus = joueur.peutVoler ? "POUVOIR : VOLER 🕊️" : "POUVOIR : INVINCIBLE 👑";
+        ctx.fillText(typeBonus + " (" + Math.ceil(joueur.timerBonus / 60) + "s)", 20, 30);
+    }
+
+    if (estMortTortue && timerEcranMort > 35) {
+        ctx.beginPath(); 
+        ctx.fillStyle = "rgba(0, 0, 0, 0.85)"; 
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        ctx.textAlign = "center"; 
+        ctx.font = "85px Arial"; 
+        ctx.fillText("☠️", canvas.width / 2, canvas.height / 2 - 30);
+        ctx.fillStyle = "#E74C3C"; 
+        ctx.font = "bold 26px Arial"; 
+        ctx.fillText("t'es trop bête reprend", canvas.width / 2, canvas.height / 2 + 50);
+        ctx.fillStyle = "#FFF"; 
+        ctx.font = "14px Arial"; 
+        ctx.fillText("(Cliquez ou Touchez pour réapparaître)", canvas.width / 2, canvas.height / 2 + 110); 
+    }
+
+    if (jeuGagne) {
+        ctx.beginPath(); 
+        ctx.fillStyle = "rgba(16, 26, 37, 0.95)"; 
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        ctx.textAlign = "center"; 
+        ctx.fillStyle = "#2ECC71"; 
+        ctx.font = "bold 32px Arial";
+        ctx.fillText("🏆 VICTOIRE TOTALE ! 🏆", canvas.width / 2, canvas.height / 2 - 80);
+        ctx.fillStyle = "#FFF"; 
+        ctx.font = "bold 20px Arial"; 
+        ctx.fillText("mercis d'avoir jouer mon jeux man epuis ta mere con", canvas.width / 2, canvas.height / 2 - 10);
+        ctx.fillStyle = "#F1C40F"; 
+        ctx.font = "italic 16px Arial"; 
+        ctx.fillText("creation par Angelo", canvas.width / 2, canvas.height / 2 + 40);
+        ctx.fillStyle = "#BDC3C7"; 
+        ctx.font = "14px Arial"; 
+        ctx.fillText("(wai je sait que jeux la est dur moi meme jai galerer pour le finir man)", canvas.width / 2, canvas.height / 2 + 90); 
+    }
+}
+
+chargerEnnemis();
+function boucleJeu() { 
+    mettreAJour(); 
+    dessiner(); 
+    requestAnimationFrame(boucleJeu); 
+}
+boucleJeu();
+</script>
+
+</body>
+</html>
